@@ -154,3 +154,47 @@ class SimulationResponse(BaseModel):
     explanation: ExplainabilityDetail
     timestamp: str
     lookahead_minutes: int = 60
+
+
+# --- Granular Response Models for REST API ---
+
+class ContributingFactor(BaseModel):
+    factor_name: str
+    impact_pct: float
+    description: str
+
+
+class TrainPredictionDetail(BaseModel):
+    train_id: str
+    train_name: str
+    current_delay_min: float
+    predicted_delay_min: float
+    confidence_score_pct: float
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    factors: List[ContributingFactor]
+    downstream_affected_trains: List[str]
+    explainable_summary: str
+
+
+class NetworkTopologyResponse(BaseModel):
+    stations: Dict[str, Station]
+    junctions: Dict[str, Junction]
+    tracks: Dict[str, TrackSegment]
+    total_route_km: float
+    active_corridor_name: str
+
+
+class AlertSummary(BaseModel):
+    total_alerts: int
+    critical_count: int
+    high_count: int
+    warning_count: int
+    advisory_count: int
+    alerts: List[Conflict]
+
+
+class RecommendationsResponse(BaseModel):
+    best_strategy: Strategy
+    all_strategies: List[Strategy]
+    explanation: ExplainabilityDetail
+    before_after: BeforeAfterKPIs

@@ -1,14 +1,25 @@
-from fastapi import APIRouter, HTTPException
-from typing import Dict, Any, List
-from app.models.schema import WhatIfRequest, SimulationResponse
+from fastapi import APIRouter, HTTPException, Query
+from typing import Dict, Any, List, Optional
+from app.models.schema import (
+    WhatIfRequest,
+    SimulationResponse,
+    Train,
+    NetworkTopologyResponse,
+    AlertSummary,
+    RecommendationsResponse,
+    TrainPredictionDetail,
+)
 from app.simulation.engine import SimulationEngine
+from app.prediction.delay_predictor import DelayRipplePredictor
 
 router = APIRouter()
 engine = SimulationEngine()
+predictor = DelayRipplePredictor()
 
 
 @router.get("/health", response_model=Dict[str, str])
 def get_health():
+    """System health check & hackathon identity."""
     return {
         "status": "healthy",
         "system": "Yatra Nova AI Traffic Optimization Engine",
@@ -19,11 +30,108 @@ def get_health():
 
 @router.get("/state", response_model=SimulationResponse)
 def get_current_state():
-    """Retrieve baseline network state, trains, conflicts, and initial recommendation."""
+    """Retrieve full baseline network state, trains, conflicts, and initial recommendation."""
     try:
         return engine.get_initial_state()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Simulation error: {str(e)}")
+
+
+@router.get("/trains", response_model=List[Train])
+def list_trains(
+    priority: Optional[str] = Query(None, description="Filter by HIGH, MEDIUM, LOW"),
+    status: Optional[str] = Query(None, description="Filter by train status"),
+):
+    """Retrieve list of active trains in the section with optional filtering."""
+    try:
+        state = engine.get_initial_state()
+        trains = state.trains
+        if priority:
+            trains = [t for t in trains if t.priority == priority.upper()]
+        if status:
+            trains = [t for t in trains if t.status.upper() == status.upper()]
+        return trains
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error listing trains: {str(e)}")
+
+
+@router.get("/trains/{train_id}", response_model=Dict[str, Any])
+def get_train_details(train_id: str):
+    """Retrieve single train telemetry along with AI delay prediction and cascading ripple projection."""
+    try:
+        state = engine.get_initial_state()
+        train = next((t for t in state.trains if t.id == train_id.upper()), None)
+        if not train:
+            raise HTTPException(status_code=404, detail=f"Train {train_id} not found in active section.")
+        
+        prediction = predictor.predict_train_delay(
+            train=train,
+            all_trains=state.trains,
+            tracks=engine.tracks,
+            conflicts=state.conflicts,
+        )
+        return {
+            "train": train,
+            "prediction": prediction,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving train details: {str(e)}")
+
+
+@router.get("/network", response_model=NetworkTopologyResponse)
+def get_network_topology():
+    """Retrieve the digital railway network topology (stations, junctions, track segments)."""
+    try:
+        total_km = sum(t.length_km for t in engine.tracks.values())
+        return NetworkTopologyResponse(
+            stations=engine.stations,
+            junctions=engine.junctions,
+            tracks=engine.tracks,
+            total_route_km=round(total_km, 1),
+            active_corridor_name="Delhi-Agra Trunk Corridor (Section 4B — NCR)",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Network topology error: {str(e)}")
+
+
+@router.get("/alerts", response_model=AlertSummary)
+def get_live_alerts():
+    """Retrieve active space-time conflict alerts categorized by severity."""
+    try:
+        state = engine.get_initial_state()
+        conflicts = state.conflicts
+        critical = sum(1 for c in conflicts if c.severity == "CRITICAL")
+        high = sum(1 for c in conflicts if c.severity == "HIGH")
+        warning = sum(1 for c in conflicts if c.severity == "WARNING")
+        advisory = sum(1 for c in conflicts if c.severity == "ADVISORY")
+
+        return AlertSummary(
+            total_alerts=len(conflicts),
+            critical_count=critical,
+            high_count=high,
+            warning_count=warning,
+            advisory_count=advisory,
+            alerts=conflicts,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Alerts retrieval error: {str(e)}")
+
+
+@router.get("/recommendations", response_model=RecommendationsResponse)
+def get_current_recommendations():
+    """Retrieve the current Pareto-optimal dispatch strategies and explainability rationale."""
+    try:
+        state = engine.get_initial_state()
+        return RecommendationsResponse(
+            best_strategy=state.best_strategy,
+            all_strategies=state.strategies,
+            explanation=state.explanation,
+            before_after=state.before_after,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Recommendations error: {str(e)}")
 
 
 @router.post("/simulate", response_model=SimulationResponse)
@@ -33,6 +141,15 @@ def run_what_if_simulation(request: WhatIfRequest):
         return engine.run_simulation(request)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"What-If error: {str(e)}")
+
+
+@router.post("/optimize", response_model=SimulationResponse)
+def optimize_traffic_dispatch(request: WhatIfRequest):
+    """Execute traffic optimization across candidate dispatch plans (Alias for /simulate)."""
+    try:
+        return engine.run_simulation(request)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Optimization error: {str(e)}")
 
 
 @router.get("/scenarios", response_model=List[Dict[str, Any]])
@@ -83,7 +200,7 @@ def get_analytics_data():
     """Provides time-series delay trends, track utilization, and throughput comparison."""
     return {
         "delay_trajectory_60min": [
-            {"time": "00m", "without_ai": 14.2, "with_yatra_nova": 14.2},
+            {"time": "00m", "without_ai": 14.3, "with_yatra_nova": 14.3},
             {"time": "10m", "without_ai": 19.5, "with_yatra_nova": 11.0},
             {"time": "20m", "without_ai": 28.0, "with_yatra_nova": 8.4},
             {"time": "30m", "without_ai": 35.2, "with_yatra_nova": 6.2},
